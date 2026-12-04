@@ -60,8 +60,9 @@ def host_speaks_0_5(host_capabilities: dict[str, Any] | None) -> bool:
     version = host_capabilities.get("version")
     if not isinstance(version, str):
         return False
+    core = version.split("-", 1)[0].split("+", 1)[0]
     try:
-        parts = tuple(int(p) for p in version.split(".")[:2])
+        parts = tuple(int(p) for p in core.split(".")[:2])
     except ValueError:
         return False
     return parts >= (0, 5)
@@ -116,7 +117,8 @@ class PolicyState:
             return None
 
         effective = params.get("effectiveCapabilities")
-        denied = params.get("deniedCapabilities") or []
+        raw_denied = params.get("deniedCapabilities")
+        denied = raw_denied if isinstance(raw_denied, list) else []
 
         if not isinstance(effective, list) or not all(isinstance(c, str) for c in effective):
             # No usable allowlist → grant of nothing. Absent is denial (§5.3
@@ -155,7 +157,8 @@ class PolicyState:
         # always subtracts; `deniedCapabilities` is diagnostic only.
         missing = [c for c in FS_USES if c not in effective_set]
         enabled_list = params.get("enabled")
-        disabled_list = params.get("disabled") or []
+        raw_disabled = params.get("disabled")
+        disabled_list = raw_disabled if isinstance(raw_disabled, list) else []
         explicitly_disabled = FS_NAME in disabled_list
         selected = (not isinstance(enabled_list, list)) or (FS_NAME in enabled_list)
         self.fs_enabled = (not missing) and not explicitly_disabled and selected
@@ -200,11 +203,29 @@ class PolicyState:
                 "a ready state — ignored"
             )
             return
-        disabled_list = params.get("disabled") or []
+        raw_disabled = params.get("disabled")
+        disabled_list = raw_disabled if isinstance(raw_disabled, list) else []
+        narrowed = False
+
+        # Honour capability reductions (intersection only — never widen).
+        raw_effective = params.get("effectiveCapabilities")
+        if isinstance(raw_effective, list) and all(isinstance(c, str) for c in raw_effective):
+            reduced = self.effective_capabilities & set(raw_effective)
+            if reduced != self.effective_capabilities:
+                self.effective_capabilities = reduced
+                narrowed = True
+                if self.fs_enabled and any(c not in self.effective_capabilities for c in FS_USES):
+                    self.fs_enabled = False
+
         if FS_NAME in disabled_list and self.fs_enabled:
             self.fs_enabled = False
+            narrowed = True
+
+        if narrowed:
             log.info(
-                "featureSets/update Notification applied as a narrowing: %s disabled", FS_NAME
+                "featureSets/update Notification applied as a narrowing: %s %s",
+                FS_NAME,
+                "enabled" if self.fs_enabled else "disabled",
             )
         else:
             log.info(

@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import MCPL_VERSION
+from .digest import compute_manifest_digest
 from .policy import FS_DESCRIPTION, FS_NAME, FS_USES
 
 
@@ -53,3 +54,8 @@ def build_experimental_capabilities() -> dict[str, dict[str, Any]]:
     where the top-level keys are namespaces. Ours is `mcpl`.
     """
     return {"mcpl": build_mcpl_capabilities()}
+
+
+def build_mcpl_manifest_digest() -> str:
+    """Compute the RFC-003 §3.1 canonical digest for this server's MCPL manifest."""
+    return compute_manifest_digest(build_mcpl_capabilities())

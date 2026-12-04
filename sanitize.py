@@ -55,14 +55,19 @@ def sanitize_user_content(text: Optional[str], max_length: int = 4096) -> str:
     This does NOT attempt keyword-based injection detection (too brittle).
     The real defence is the structural JSON boundary in tool results.
     """
+    if max_length < 0:
+        raise ValueError(f"max_length must be non-negative, got {max_length}")
+
     if not text:
         return "[empty]"
 
-    # Strip control characters except \n (0x0a) and \t (0x09)
+    # Strip control characters (Cc), format characters (Cf), and lone UTF-16
+    # surrogates (Cs) except newline (\n) and tab (\t). Stripping lone
+    # surrogates guarantees valid UTF-8 when serialized with ensure_ascii=False.
     cleaned = []
     for ch in text:
         cat = unicodedata.category(ch)
-        if cat in ("Cc", "Cf"):
+        if cat in ("Cc", "Cf", "Cs"):
             if ch in ("\n", "\t"):
                 cleaned.append(ch)
             # else: drop the character
@@ -96,9 +101,9 @@ def sanitize_name(text: Optional[str], max_length: int = 256) -> str:
     in addition to the standard sanitization.
     """
     result = sanitize_user_content(text, max_length=max_length)
-    # Names must be single-line
-    result = result.replace("\n", " ").replace("\r", " ")
-    # Collapse multiple spaces that might result from newline replacement
+    # Names must be single-line (no newlines, carriage returns, or tabs)
+    result = result.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    # Collapse multiple spaces that might result from whitespace replacement
     result = re.sub(r" {2,}", " ", result).strip()
     return result
 
@@ -113,6 +118,8 @@ def sanitize_dict(data: Any) -> Any:
         return {k: sanitize_dict(v) for k, v in data.items()}
     if isinstance(data, list):
         return [sanitize_dict(item) for item in data]
+    if isinstance(data, tuple):
+        return tuple(sanitize_dict(item) for item in data)
     if isinstance(data, str):
         return sanitize_user_content(data, max_length=4096)
     return data
