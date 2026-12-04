@@ -18,6 +18,11 @@ from typing import Any
 
 from telethon import TelegramClient
 
+from .backoff import (
+    DEFAULT_MAX_TOTAL_WAIT_SECONDS,
+    DEFAULT_MAX_WAIT_SECONDS,
+    run_with_flood_wait_backoff,
+)
 from .channels import enumerate_channels
 from .types import ChannelsPublishParams, ChannelsPublishResult, McplContentBlock
 
@@ -91,6 +96,10 @@ def make_publish_handler(
     *,
     resolve_entity_fn,
     ensure_connected_fn,
+    flood_wait_max_retries: int = 2,
+    flood_wait_max_seconds: float = DEFAULT_MAX_WAIT_SECONDS,
+    flood_wait_max_total_seconds: float = DEFAULT_MAX_TOTAL_WAIT_SECONDS,
+    sleep_fn=asyncio.sleep,
 ):
     """Build the channels/publish handler bound to this server's clients.
 
@@ -132,7 +141,13 @@ def make_publish_handler(
             except (TypeError, ValueError):
                 log.warning("Ignoring non-numeric replyToMessageId: %r", reply_to_id)
 
-        sent = await client.send_message(peer, text, **kwargs)
+        sent = await run_with_flood_wait_backoff(
+            lambda: client.send_message(peer, text, **kwargs),
+            max_retries=flood_wait_max_retries,
+            max_wait_seconds=flood_wait_max_seconds,
+            max_total_wait_seconds=flood_wait_max_total_seconds,
+            sleep_fn=sleep_fn,
+        )
         return {"delivered": True, "messageId": str(sent.id)}
 
     return handle_publish
